@@ -4,6 +4,8 @@
 
 A two-deck DJ controller in the browser, built with React and the Web Audio API.
 
+<img width="1529" height="1041" alt="dj-ui-sdk" src="https://github.com/user-attachments/assets/c899730b-3f4f-4120-9e0d-c3b57bb69355" />
+
 - Load your own audio files (drop them anywhere, or use **+** in the library). Tempo and the first beat are detected on import.
 - Per deck: play, CDJ-style cue, sync, tempo fader (±6/10/16 %), key lock, pitch bend, jog wheel scratch and search, hot cues 1–8, auto loops and loop rolls, manual loops, sampler, echo.
 - Mixer: 3-band EQ with kill, filter, channel faders with fader start, crossfader with filter fade, master level and a headphone cue bus that can go to a second output device (Chrome/Edge).
