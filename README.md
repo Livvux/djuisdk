@@ -21,3 +21,8 @@ pnpm dev
 Checks: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`.
 
 Audio playback runs in an AudioWorklet (`src/audio/player.worklet.ts`); key lock uses [signalsmith-stretch](https://www.npmjs.com/package/signalsmith-stretch). The console is laid out at a fixed 1517 × 1120 and scaled to fit the window.
+
+
+
+Credits:
+Original by matsu.design
