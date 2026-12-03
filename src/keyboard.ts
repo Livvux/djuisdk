@@ -18,8 +18,14 @@ export function useKeyboard() {
     const onKey = (e: KeyboardEvent) => {
       const down = e.type === "keydown";
       if (e.key === "Shift") setState({ shiftKey: down });
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isTyping(e)) return;
+      if (e.metaKey || e.ctrlKey || isTyping(e)) return;
+      // Symbols match by character, so they work on any layout (on German Macs [ and ] need Option).
+      const symbol = { "?": () => setHelp(!getState().help), "[": () => loadSelected(0), "]": () => loadSelected(1) }[e.key];
+      if (symbol) {
+        if (down && !e.repeat) symbol();
+        return;
+      }
+      if (e.altKey) return;
 
       for (const [i, keys] of KEYS.entries()) {
         const pad = keys.pads.findIndex((k) => code(k) === e.code);
@@ -56,15 +62,8 @@ export function useKeyboard() {
           e.preventDefault();
           browse(e.code === "ArrowUp" ? -1 : 1);
           return;
-        case "BracketLeft":
-          return loadSelected(0);
-        case "BracketRight":
-          return loadSelected(1);
         case "KeyF":
           return setTab(getState().tab === "fx" ? "library" : "fx");
-        case "Slash":
-          if (e.shiftKey) setHelp(!getState().help);
-          return;
         case "Escape":
           setHelp(false);
           return;

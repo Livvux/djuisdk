@@ -1,4 +1,4 @@
-import { advance } from "./math";
+import { advance, enterLoop } from "./math";
 
 declare const sampleRate: number;
 declare class AudioWorkletProcessor {
@@ -57,6 +57,7 @@ class DeckPlayer extends AudioWorkletProcessor {
         case "loop":
           this.loopStart = data.start * sampleRate;
           this.loopEnd = data.end * sampleRate;
+          this.pos = enterLoop(this.pos, this.loopStart, this.loopEnd);
           break;
       }
       this.report();

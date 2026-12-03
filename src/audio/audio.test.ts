@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectBpm, peaks } from "./analyze";
-import { advance, autoLoop, crossfadeGains, filterFreqs, formatTime, phaseShift } from "./math";
+import { advance, autoLoop, crossfadeGains, enterLoop, filterFreqs, formatTime, phaseShift } from "./math";
 
 function clickTrack(bpm: number, seconds: number, sampleRate = 44100, start = 0.25) {
   const out = new Float32Array(seconds * sampleRate);
@@ -43,6 +43,12 @@ describe("advance", () => {
     expect(advance(120, 1, 1000, 50, 100)).toBe(121);
   });
 
+  it("folds a head that just overshot a new loop end back into the loop", () => {
+    expect(enterLoop(105, 50, 100)).toBe(55);
+    expect(enterLoop(80, 50, 100)).toBe(80);
+    expect(enterLoop(160, 50, 100)).toBe(160);
+  });
+
   it("clamps to the track", () => {
     expect(advance(0.5, -1, 1000, 0, 0)).toBe(0);
     expect(advance(999, 2, 1000, 0, 0)).toBe(999);
@@ -78,5 +84,6 @@ describe("beat math", () => {
   it("formats time", () => {
     expect(formatTime(61.25)).toBe("1:01.3");
     expect(formatTime(0)).toBe("0:00.0");
+    expect(formatTime(59.97)).toBe("1:00.0");
   });
 });

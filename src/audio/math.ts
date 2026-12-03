@@ -14,6 +14,16 @@ export function advance(pos: number, speed: number, length: number, loopStart: n
   return clamp(next, 0, Math.max(0, length - 1));
 }
 
+/**
+ * Where the head belongs when a loop is set. The UI's playhead estimate trails the worklet,
+ * so a head that already overshot the new end by less than one loop length is folded back in.
+ */
+export function enterLoop(pos: number, loopStart: number, loopEnd: number) {
+  const span = loopEnd - loopStart;
+  if (span <= 0 || pos < loopEnd || pos >= loopEnd + span) return pos;
+  return loopStart + ((pos - loopStart) % span);
+}
+
 /** Equal-power crossfader: x in [-1, 1], -1 = full deck A. */
 export function crossfadeGains(x: number): [number, number] {
   const t = ((clamp(x, -1, 1) + 1) / 2) * (Math.PI / 2);
@@ -52,7 +62,7 @@ export function autoLoop(pos: number, bpm: number, offset: number, beats: number
 }
 
 export function formatTime(seconds: number) {
-  const s = Math.max(0, seconds);
-  const m = Math.floor(s / 60);
-  return `${m}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+  const tenths = Math.round(Math.max(0, seconds) * 10);
+  const m = Math.floor(tenths / 600);
+  return `${m}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
 }
