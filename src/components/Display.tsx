@@ -162,7 +162,7 @@ export function Display({ i }: { i: number }) {
           LOOP
         </span>
         <span className="display-fx">
-          FX {d.fx.on ? "ECHO" : "OFF"} <em>{i + 1}/2</em>
+          FX {d.fx.on ? d.fx.type.toUpperCase() : "OFF"} <em>{i + 1}/2</em>
         </span>
       </footer>
     </section>

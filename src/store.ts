@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { TEMPO_RANGES } from "./audio/math";
+import { TEMPO_RANGES, type FxType } from "./audio/math";
 
 export type PadMode = "hot-cue" | "auto-loop" | "manual-loop" | "sampler";
 export type Tab = "library" | "fx" | "audio";
@@ -41,7 +41,7 @@ export type DeckState = {
   fader: number;
   cue: boolean;
   faderStart: boolean;
-  fx: { on: boolean; mix: number; beats: number; feedback: number };
+  fx: { on: boolean; type: FxType; mix: number; beats: number; amount: number };
 };
 
 export type State = {
@@ -86,7 +86,7 @@ export const initialDeck = (): DeckState => ({
   fader: 0.8,
   cue: false,
   faderStart: false,
-  fx: { on: false, mix: 0.5, beats: 0.75, feedback: 0.45 },
+  fx: { on: false, type: "echo", mix: 0.5, beats: 0.75, amount: 0.45 },
 });
 
 let state: State = {

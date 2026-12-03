@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectBpm, peaks } from "./analyze";
-import { advance, autoLoop, crossfadeGains, enterLoop, filterFreqs, formatTime, phaseShift } from "./math";
+import { advance, autoLoop, crossfadeGains, enterLoop, filterFreqs, formatTime, fxSettings, phaseShift } from "./math";
 
 function clickTrack(bpm: number, seconds: number, sampleRate = 44100, start = 0.25) {
   const out = new Float32Array(seconds * sampleRate);
@@ -67,6 +67,20 @@ describe("mixer math", () => {
     expect(filterFreqs(0)).toEqual({ lowpass: 22050, highpass: 10 });
     expect(filterFreqs(-1).lowpass).toBeCloseTo(100);
     expect(filterFreqs(1).highpass).toBeCloseTo(8000);
+  });
+});
+
+describe("fx settings", () => {
+  it("syncs echo and modulation to the beat", () => {
+    const fx = fxSettings(0.5, 0, 120);
+    expect(fx.delay).toBeCloseTo(0.25);
+    expect(fx.lfoHz).toBeCloseTo(0.25); // one sweep every 8 beats at 120 BPM
+    expect(fx.decay).toBeCloseTo(2.1);
+  });
+
+  it("amount darkens the reverb from 12 kHz to 1.5 kHz", () => {
+    expect(fxSettings(1, 0, 120).damp).toBeCloseTo(12000);
+    expect(fxSettings(1, 0.9, 120).damp).toBeCloseTo(1500);
   });
 });
 

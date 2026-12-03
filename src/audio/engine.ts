@@ -1,16 +1,27 @@
 import SignalsmithStretch, { type StretchNode } from "signalsmith-stretch";
 import playerUrl from "./player.worklet.ts?worker&url";
 import type { PlayerMessage, PlayerReport } from "./player.worklet";
-import { crossfadeGains, eqGainDb, filterFreqs } from "./math";
+import { crossfadeGains, eqGainDb, filterFreqs, type FxType } from "./math";
 import { SAMPLE_NAMES, synthSample } from "./samples";
 
 const RAMP = 0.015;
+
+/** Stereo noise with a cubic decay, a plain room-ish impulse response. */
+function impulse(context: BaseAudioContext, seconds: number) {
+  const length = Math.round(context.sampleRate * seconds);
+  const buffer = context.createBuffer(2, length, context.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 3);
+  }
+  return buffer;
+}
 
 function ramp(param: AudioParam, value: number, context: BaseAudioContext) {
   param.setTargetAtTime(value, context.currentTime, RAMP);
 }
 
-/** One channel strip: player → key lock → EQ → filters → echo → fader → crossfader. */
+/** One channel strip: player → key lock → EQ → filters → effects → fader → crossfader. */
 export class DeckAudio {
   readonly player: AudioWorkletNode;
   readonly report: PlayerReport = { position: 0, playing: false };
@@ -29,7 +40,14 @@ export class DeckAudio {
   private fadeHighpass: BiquadFilterNode;
   private echoDelay: DelayNode;
   private echoFeedback: GainNode;
-  private echoWet: GainNode;
+  private reverb: ConvolverNode;
+  private reverbDecay = 0;
+  private reverbDamp: BiquadFilterNode;
+  private flangerFeedback: GainNode;
+  private flangerDepth: GainNode;
+  private phaserDepth: GainNode;
+  private lfos: OscillatorNode[];
+  private wet: Record<FxType, GainNode>;
   private fader: GainNode;
   readonly crossfade: GainNode;
   private cueSend: GainNode;
@@ -57,7 +75,20 @@ export class DeckAudio {
     this.fadeHighpass = new BiquadFilterNode(c, { type: "highpass", frequency: 10 });
     this.echoDelay = new DelayNode(c, { maxDelayTime: 2, delayTime: 0.375 });
     this.echoFeedback = new GainNode(c, { gain: 0.45 });
-    this.echoWet = new GainNode(c, { gain: 0 });
+    this.reverb = new ConvolverNode(c);
+    this.reverbDamp = new BiquadFilterNode(c, { type: "lowpass", frequency: 8000 });
+    const flangerDelay = new DelayNode(c, { maxDelayTime: 0.02, delayTime: 0.004 });
+    this.flangerFeedback = new GainNode(c, { gain: 0.45 });
+    this.flangerDepth = new GainNode(c, { gain: 0.0025 });
+    const phaser = [0, 1, 2, 3].map(() => new BiquadFilterNode(c, { type: "allpass", frequency: 1200, Q: 0.6 }));
+    this.phaserDepth = new GainNode(c, { gain: 600 });
+    this.lfos = [new OscillatorNode(c, { frequency: 0.25 }), new OscillatorNode(c, { frequency: 0.25 })];
+    this.wet = {
+      echo: new GainNode(c, { gain: 0 }),
+      reverb: new GainNode(c, { gain: 0 }),
+      flanger: new GainNode(c, { gain: 0 }),
+      phaser: new GainNode(c, { gain: 0 }),
+    };
     const preFader = new GainNode(c);
     this.fader = new GainNode(c);
     this.crossfade = new GainNode(c);
@@ -68,7 +99,16 @@ export class DeckAudio {
     trim.connect(this.low).connect(this.mid).connect(this.high).connect(this.lowpass).connect(this.highpass).connect(this.fadeHighpass);
     this.fadeHighpass.connect(preFader);
     this.fadeHighpass.connect(this.echoDelay).connect(this.echoFeedback).connect(this.echoDelay);
-    this.echoDelay.connect(this.echoWet).connect(preFader);
+    this.echoDelay.connect(this.wet.echo);
+    this.fadeHighpass.connect(this.reverb).connect(this.reverbDamp).connect(this.wet.reverb);
+    this.fadeHighpass.connect(flangerDelay).connect(this.flangerFeedback).connect(flangerDelay);
+    flangerDelay.connect(this.wet.flanger);
+    this.lfos[0].connect(this.flangerDepth).connect(flangerDelay.delayTime);
+    phaser.reduce<AudioNode>((from, ap) => from.connect(ap), this.fadeHighpass).connect(this.wet.phaser);
+    this.lfos[1].connect(this.phaserDepth);
+    phaser.forEach((ap) => this.phaserDepth.connect(ap.frequency));
+    this.lfos.forEach((lfo) => lfo.start());
+    Object.values(this.wet).forEach((g) => g.connect(preFader));
     preFader.connect(this.fader).connect(this.crossfade).connect(master);
     preFader.connect(this.cueSend).connect(cueBus);
   }
@@ -139,10 +179,21 @@ export class DeckAudio {
     ramp(this.cueSend.gain, on ? 1 : 0, this.context);
   }
 
-  setEcho(on: boolean, mix: number, seconds: number, feedback: number) {
-    ramp(this.echoWet.gain, on ? mix : 0, this.context);
-    this.echoDelay.delayTime.setTargetAtTime(Math.min(2, seconds), this.context.currentTime, 0.05);
-    ramp(this.echoFeedback.gain, feedback, this.context);
+  /** Only the selected effect gets wet signal; `amount` is feedback, reverb tone or phaser depth. */
+  setFx(type: FxType, on: boolean, mix: number, amount: number, fx: { delay: number; decay: number; lfoHz: number; damp: number }) {
+    const c = this.context;
+    for (const [name, gain] of Object.entries(this.wet)) ramp(gain.gain, on && name === type ? mix : 0, c);
+    this.echoDelay.delayTime.setTargetAtTime(Math.min(2, fx.delay), c.currentTime, 0.05);
+    ramp(this.echoFeedback.gain, amount, c);
+    ramp(this.flangerFeedback.gain, amount, c);
+    ramp(this.phaserDepth.gain, 200 + amount * 900, c);
+    ramp(this.reverbDamp.frequency, fx.damp, c);
+    this.lfos.forEach((lfo) => ramp(lfo.frequency, fx.lfoHz, c));
+    // Rebuilding the impulse is costly, so only on a real change of the decay.
+    if (type === "reverb" && Math.abs(fx.decay - this.reverbDecay) > 0.05) {
+      this.reverbDecay = fx.decay;
+      this.reverb.buffer = impulse(c, fx.decay);
+    }
   }
 }
 

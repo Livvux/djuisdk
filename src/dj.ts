@@ -1,6 +1,6 @@
 import { detectBpm, peaks } from "./audio/analyze";
 import { Engine } from "./audio/engine";
-import { AUTO_LOOP_BEATS, TEMPO_RANGES, autoLoop, clamp, phaseShift } from "./audio/math";
+import { AUTO_LOOP_BEATS, TEMPO_RANGES, autoLoop, clamp, fxSettings, phaseShift } from "./audio/math";
 import { deckRate, getState, initialDeck, setDeck, setState, type DeckState, type PadMode, type Tab, type Track } from "./store";
 
 let engine: Engine | null = null;
@@ -419,7 +419,7 @@ export function setFx(i: number, patch: Partial<DeckState["fx"]>) {
 function applyFx(i: number) {
   const d = deck(i);
   const { bpm } = beatInfo(d);
-  audio(i)?.setEcho(d.fx.on, d.fx.mix, (d.fx.beats * 60) / (bpm * deckRate(d)), d.fx.feedback);
+  audio(i)?.setFx(d.fx.type, d.fx.on, d.fx.mix, d.fx.amount, fxSettings(d.fx.beats, d.fx.amount, bpm * deckRate(d)));
 }
 
 function applyMixer() {

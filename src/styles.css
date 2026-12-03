@@ -1001,6 +1001,21 @@ button.shift-label {
   align-items: center;
   gap: 5px;
 }
+.fx-type {
+  height: 14px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--deck);
+  background: color-mix(in oklab, var(--deck) 12%, transparent);
+  cursor: pointer;
+}
+.fx-type:hover {
+  background: color-mix(in oklab, var(--deck) 22%, transparent);
+}
+.fx-type:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 50%, transparent);
+}
 .fx-unit .led-button {
   width: 44px;
   height: 22px;

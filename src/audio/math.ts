@@ -1,5 +1,21 @@
 export const TEMPO_RANGES = [0.06, 0.1, 0.16] as const;
 export const AUTO_LOOP_BEATS = [1, 2, 4, 8] as const;
+export const FX_TYPES = ["echo", "reverb", "flanger", "phaser"] as const;
+export type FxType = (typeof FX_TYPES)[number];
+export const FX_BEATS = [0.125, 0.25, 0.5, 0.75, 1] as const;
+
+/**
+ * One time knob (`beats`, from FX_BEATS) and one amount knob (0–0.9) drive every effect:
+ * echo delay, reverb decay, and a modulation sweep of 2–16 beats for flanger and phaser.
+ */
+export function fxSettings(beats: number, amount: number, bpm: number) {
+  return {
+    delay: (beats * 60) / bpm,
+    decay: 0.6 + beats * 3,
+    lfoHz: bpm / 60 / (beats * 16),
+    damp: 12000 * Math.pow(1500 / 12000, amount / 0.9),
+  };
+}
 
 export const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 

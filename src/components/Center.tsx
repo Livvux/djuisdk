@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { formatTime } from "../audio/math";
+import { FX_BEATS, FX_TYPES, formatTime, fxSettings, type FxType } from "../audio/math";
 import { addFiles, loadTrack, setFx, setHelp, setOutputs, setTab } from "../dj";
 import { getState, setState, useStore, type Tab } from "../store";
 import { Knob, LedButton } from "./controls";
 import { Keyboard, Plus } from "./icons";
 
-const ECHO_BEATS = [0.125, 0.25, 0.5, 0.75, 1];
 
 export function Center() {
   const tab = useStore((s) => s.tab);
@@ -107,31 +106,48 @@ function Library({ onAdd }: { onAdd: () => void }) {
   );
 }
 
+const timeLabel = (type: FxType, beats: number) => {
+  if (type === "reverb") return `${fxSettings(beats, 0, 120).decay.toFixed(1)} S`;
+  if (type === "echo") return `${beats < 1 ? `${beats * 4}/4` : "1"} BEAT`;
+  return `${beats * 16} BEATS`;
+};
+const AMOUNT_LABEL: Record<FxType, string> = { echo: "FEEDBACK", reverb: "TONE", flanger: "FEEDBACK", phaser: "DEPTH" };
+
 function Fx() {
   const fx = [useStore((s) => s.decks[0].fx), useStore((s) => s.decks[1].fx)];
   return (
     <div className="fx-panel">
-      {fx.map((f, i) => (
-        <div className="fx-unit" data-deck={i + 1} key={i}>
-          <span className="fx-unit-title">{i ? "B" : "A"}</span>
-          <Knob size="sm" scale="arc" label={`Echo mix deck ${i ? "B" : "A"}`} title="MIX" value={f.mix} min={0} max={1} reset={0.5} onChange={(mix) => setFx(i, { mix })} />
-          <Knob
-            size="sm"
-            label={`Echo time deck ${i ? "B" : "A"}`}
-            title={`${f.beats < 1 ? `${f.beats * 4}/4` : "1"} BEAT`}
-            value={ECHO_BEATS.indexOf(f.beats)}
-            min={0}
-            max={ECHO_BEATS.length - 1}
-            reset={3}
-            onChange={(v) => setFx(i, { beats: ECHO_BEATS[Math.round(v)] })}
-          />
-          <Knob size="sm" label={`Echo feedback deck ${i ? "B" : "A"}`} title="FEEDBACK" value={f.feedback} min={0} max={0.9} reset={0.45} onChange={(feedback) => setFx(i, { feedback })} />
-          <div className="fx-slot">
-            <span className="print">ECHO</span>
-            <LedButton label={`Echo on deck ${i ? "B" : "A"}`} pressed={f.on} onClick={() => setFx(i, { on: !f.on })} />
+      {fx.map((f, i) => {
+        const deck = i ? "B" : "A";
+        return (
+          <div className="fx-unit" data-deck={i + 1} key={i}>
+            <span className="fx-unit-title">{deck}</span>
+            <Knob size="sm" scale="arc" label={`FX mix deck ${deck}`} title="MIX" value={f.mix} min={0} max={1} reset={0.5} onChange={(mix) => setFx(i, { mix })} />
+            <Knob
+              size="sm"
+              label={`FX time deck ${deck}`}
+              title={timeLabel(f.type, f.beats)}
+              value={FX_BEATS.indexOf(f.beats as (typeof FX_BEATS)[number])}
+              min={0}
+              max={FX_BEATS.length - 1}
+              reset={3}
+              onChange={(v) => setFx(i, { beats: FX_BEATS[Math.round(v)] })}
+            />
+            <Knob size="sm" label={`FX ${AMOUNT_LABEL[f.type].toLowerCase()} deck ${deck}`} title={AMOUNT_LABEL[f.type]} value={f.amount} min={0} max={0.9} reset={0.45} onChange={(amount) => setFx(i, { amount })} />
+            <div className="fx-slot">
+              <button
+                type="button"
+                className="fx-type print"
+                aria-label={`Deck ${deck} effect: ${f.type}, click for next`}
+                onClick={() => setFx(i, { type: FX_TYPES[(FX_TYPES.indexOf(f.type) + 1) % FX_TYPES.length] })}
+              >
+                {f.type}
+              </button>
+              <LedButton label={`${f.type} on deck ${deck}`} pressed={f.on} onClick={() => setFx(i, { on: !f.on })} />
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
