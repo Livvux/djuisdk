@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { beatIndex, formatTime } from "../audio/math";
-import { position, toggleGrid } from "../dj";
+import { isShift, nudgeGrid, position, resetGrid, scaleGrid, setDownbeat, setGridBpm, tapTempo, toggleGridEdit } from "../dj";
 import { useDeckDrop, useFrame } from "./hooks";
 import { deckRate, getState, useStore, type Track } from "../store";
 import { Note } from "./icons";
@@ -31,7 +31,7 @@ function drawZoom(canvas: HTMLCanvasElement, track: Track, i: number, pos: numbe
     ctx.fillStyle = "oklch(100% 0 0 / 0.07)";
     ctx.fillRect(toX(d.loop.start), 0, toX(d.loop.end) - toX(d.loop.start), h);
   }
-  if (d.grid && track.bpm) {
+  if (track.bpm) {
     const first = Math.ceil(beatIndex(t0, track.bpm, track.offset));
     for (let k = first; ; k++) {
       const x = toX(track.offset + (k * 60) / track.bpm);
@@ -87,6 +87,54 @@ function drawOverview(canvas: HTMLCanvasElement, track: Track, i: number, pos: n
   ctx.fillRect(playX - 1, 0, 3, h);
 }
 
+function GridTools({ i, track }: { i: number; track: Track }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const bpm = Number(draft);
+    if (draft !== null && Number.isFinite(bpm)) setGridBpm(i, bpm);
+    setDraft(null);
+  };
+  return (
+    <div className="grid-tools" role="group" aria-label={`Deck ${i ? "B" : "A"} beat grid`}>
+      <button type="button" aria-label="Move grid earlier" title="5 ms earlier (Shift: 1 ms)" onClick={() => nudgeGrid(i, isShift(i) ? -0.001 : -0.005)}>
+        ‹
+      </button>
+      <button type="button" aria-label="Move grid later" title="5 ms later (Shift: 1 ms)" onClick={() => nudgeGrid(i, isShift(i) ? 0.001 : 0.005)}>
+        ›
+      </button>
+      <button type="button" title="Beat one at the playhead" onClick={() => setDownbeat(i)}>
+        SET 1
+      </button>
+      <input
+        type="number"
+        aria-label="Grid BPM"
+        min={40}
+        max={250}
+        step={0.01}
+        value={draft ?? track.bpm?.toFixed(2) ?? ""}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") setDraft(null);
+        }}
+      />
+      <button type="button" title="Half tempo" onClick={() => scaleGrid(i, 0.5)}>
+        ½×
+      </button>
+      <button type="button" title="Double tempo" onClick={() => scaleGrid(i, 2)}>
+        2×
+      </button>
+      <button type="button" title="Tap along: sets the tempo, and beat one while playing" onClick={() => tapTempo(i)}>
+        TAP
+      </button>
+      <button type="button" title="Back to the analyzer's grid" disabled={!track.autoGrid} onClick={() => resetGrid(i)}>
+        RESET
+      </button>
+    </div>
+  );
+}
+
 export function Display({ i }: { i: number }) {
   const d = useStore((s) => s.decks[i]);
   const track = useStore((s) => s.library.find((t) => t.id === s.decks[i].trackId) ?? null);
@@ -103,8 +151,8 @@ export function Display({ i }: { i: number }) {
     const pos = position(i);
     drawZoom(zoom.current, track, i, pos);
     drawOverview(overview.current, track, i, pos);
-    elapsed.current!.textContent = formatTime(pos);
-    remaining.current!.textContent = `−${formatTime(track.duration - pos)}`;
+    if (elapsed.current) elapsed.current.textContent = formatTime(pos);
+    if (remaining.current) remaining.current.textContent = `−${formatTime(track.duration - pos)}`;
     const beat = track.bpm ? Math.floor(beatIndex(pos, track.bpm, track.offset)) : -1;
     [...meter.current!.children].forEach((el, k) => el.toggleAttribute("data-on", beat >= 0 && ((beat % 4) + 4) % 4 === k));
   });
@@ -125,7 +173,7 @@ export function Display({ i }: { i: number }) {
           <strong>{track?.title ?? (d.loading ? "Loading…" : "No track loaded")}</strong>
           <span>{track ? track.artist || "Unknown artist" : "Drop a file or load from the library"}</span>
         </span>
-        <button type="button" className="grid-toggle" aria-pressed={d.grid} data-on={d.grid || undefined} onClick={() => toggleGrid(i)}>
+        <button type="button" className="grid-toggle" aria-pressed={d.gridEdit} data-on={d.gridEdit || undefined} disabled={!track} onClick={() => toggleGridEdit(i)}>
           GRID
         </button>
         <span className="beat-meter" ref={meter} aria-hidden>
@@ -141,6 +189,9 @@ export function Display({ i }: { i: number }) {
       </header>
       <canvas className="display-zoom" ref={zoom} />
       <canvas className="display-overview" ref={overview} />
+      {d.gridEdit && track ? (
+        <GridTools i={i} track={track} />
+      ) : (
       <footer className="display-status">
         <span className="display-time" ref={elapsed}>
           0:00.0
@@ -165,6 +216,7 @@ export function Display({ i }: { i: number }) {
           FX {d.fx.on ? d.fx.type.toUpperCase() : "OFF"} <em>{i + 1}/2</em>
         </span>
       </footer>
+      )}
     </section>
   );
 }

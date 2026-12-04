@@ -6,10 +6,12 @@ A two-deck DJ controller in the browser, built with React and the Web Audio API.
 
 <img width="1529" height="1041" alt="dj-ui-sdk" src="https://github.com/user-attachments/assets/c899730b-3f4f-4120-9e0d-c3b57bb69355" />
 
-- Load your own audio files (drop them anywhere, or use **+** in the library). Tempo and the first beat are detected on import.
-- Per deck: play, CDJ-style cue, sync, tempo fader (±6/10/16 %), key lock, pitch bend, jog wheel scratch and search, hot cues 1–8, auto loops and loop rolls, manual loops, sampler, effects (echo, reverb, flanger, phaser).
+- Opens with two tracks loaded. Load your own audio files (drop them anywhere, or use **+** in the library). Tempo and the bar's downbeat are detected on import, in a background thread.
+- Per deck: play, CDJ-style cue, phase-locked sync, tempo fader (±6/10/16/50 %), key lock, pitch bend, jog wheel scratch and search, hot cues 1–8, auto loops and loop rolls, manual loops, sampler, effects (echo, reverb, flanger, phaser).
 - Mixer: 3-band EQ with kill, filter, channel faders with fader start, crossfader with filter fade, master level and a headphone cue bus that can go to a second output device (Chrome/Edge).
 - Press <kbd>?</kbd> for the keyboard shortcuts.
+- Sync matches tempo (at same, half or double time) and keeps the beats locked: drift under 3 ms is left alone, small drift is trimmed with an inaudible rate change, bigger jumps snap back with a 5 ms crossfade. A synced deck starts on the bar; moving its tempo fader moves both decks.
+- Beat grid editor: press **GRID** on a deck's display. ‹ › move the grid 5 ms (1 ms with Shift), **SET 1** puts beat one at the playhead, the BPM field takes an exact tempo, **½×** / **2×** fix half or double readings, **TAP** sets the tempo from taps (and beat one while playing), **RESET** returns to the analyzer's grid.
 
 ## Development
 
@@ -25,4 +27,4 @@ Audio playback runs in an AudioWorklet (`src/audio/player.worklet.ts`); key lock
 
 
 Credits:
-Original by matsu.design
+Original by matsu.design. The beat analyzer is ported from [UI SDK DJ](https://github.com/mateusz-wierzbicki/ui-sdk-dj) (MIT, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Starter tracks by shadcndesign.com, CC BY 4.0 ([public/tracks/LICENSE.md](public/tracks/LICENSE.md)).

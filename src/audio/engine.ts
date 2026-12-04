@@ -131,7 +131,15 @@ export class DeckAudio {
   /** Playhead in seconds, extrapolated from the last worklet report. */
   position(rate: number) {
     const { position, playing } = this.report;
-    return playing ? position + (this.context.currentTime - this.reportedAt) * rate : position;
+    return playing ? position + (this.context.currentTime - this.reportedAt) * (rate + this.trim) : position;
+  }
+
+  private trim = 0;
+
+  setTrim(amount: number) {
+    if (amount === this.trim) return;
+    this.trim = amount;
+    this.send({ type: "trim", amount });
   }
 
   setRate(rate: number) {

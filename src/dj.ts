@@ -1,6 +1,6 @@
-import { detectBpm, peaks } from "./audio/analyze";
+import { detectGrid, peaks } from "./audio/analyze";
 import { Engine } from "./audio/engine";
-import { AUTO_LOOP_BEATS, TEMPO_RANGES, autoLoop, clamp, fxSettings, phaseShift } from "./audio/math";
+import { AUTO_LOOP_BEATS, TEMPO_RANGES, autoLoop, clamp, fxSettings, gridFromTaps, gridWithBpm, matchFactor, normalizeGrid, rangeFor, syncOffset, type Grid } from "./audio/math";
 import { deckRate, getState, initialDeck, setDeck, setState, type DeckState, type PadMode, type Tab, type Track } from "./store";
 
 let engine: Engine | null = null;
@@ -22,6 +22,7 @@ async function start() {
     });
     applyMixer();
     setState({ ready: true });
+    void loadStarterTracks();
   } catch (error) {
     setState({ error: error instanceof Error ? error.message : String(error) });
   }
@@ -71,13 +72,14 @@ export async function addFiles(files: File[]) {
     try {
       const buffer = await engine.decode(file);
       const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, c) => buffer.getChannelData(c));
-      const beat = detectBpm(channels, buffer.sampleRate);
+      const grid = await detectGrid(channels, buffer.sampleRate);
       const track: Track = {
         id: crypto.randomUUID(),
         ...parseName(file.name),
         duration: buffer.duration,
-        bpm: beat?.bpm ?? null,
-        offset: beat?.offset ?? 0,
+        bpm: grid?.bpm ?? null,
+        offset: grid?.offset ?? 0,
+        autoGrid: grid,
         peaks: peaks(channels, buffer.sampleRate),
         buffer,
       };
@@ -90,6 +92,27 @@ export async function addFiles(files: File[]) {
     }
   }
   return added;
+}
+
+const STARTER_TRACKS = ["shadcndesign.com - Behaviors First.mp3", "shadcndesign.com - Own Every Line.mp3"];
+
+/** Opens the console with one track on each deck (CC BY 4.0, see public/tracks/LICENSE.md). */
+async function loadStarterTracks() {
+  try {
+    const files = await Promise.all(
+      ["behaviors-first", "own-every-line"].map(async (slug, k) => {
+        const response = await fetch(`${import.meta.env.BASE_URL}tracks/${slug}.mp3`);
+        if (!response.ok) throw new Error(`${response.status}`);
+        return new File([await response.blob()], STARTER_TRACKS[k], { type: "audio/mpeg" });
+      }),
+    );
+    const added = await addFiles(files);
+    added.forEach((track, i) => {
+      if (!deck(i).trackId) loadTrack(i, track.id);
+    });
+  } catch {
+    // The console works without them: drop your own files.
+  }
 }
 
 export function loadTrack(i: number, id: string) {
@@ -109,7 +132,6 @@ export function loadTrack(i: number, id: string) {
     keyLock: keep.keyLock,
     padMode: keep.padMode,
     roll: keep.roll,
-    grid: keep.grid,
     eq: keep.eq,
     filter: keep.filter,
     fader: keep.fader,
@@ -118,8 +140,15 @@ export function loadTrack(i: number, id: string) {
     fx: keep.fx,
     cuePoint: track.offset,
   });
+  a.setTrim(0);
   seek(i, track.offset);
   applyRate(i);
+  // A new leader track can need the synced deck at another tempo, or at half or double time.
+  const own = gridOf(deck(1 - i));
+  if (deck(1 - i).sync && own && track.bpm) {
+    syncFactor[1 - i] = matchFactor(own.bpm, track.bpm * deckRate(deck(i)));
+    matchTempo(1 - i);
+  }
   applyFx(i);
 }
 
@@ -142,7 +171,14 @@ export function togglePlay(i: number) {
   if (!deck(i).trackId) return;
   takeShift(i);
   setDeck(i, { previewing: false });
-  play(i, !deck(i).playing);
+  if (deck(i).playing) play(i, false);
+  else startDeck(i);
+}
+
+/** Starts a deck; a synced deck starts on the leader's bar. */
+function startDeck(i: number) {
+  if (deck(i).sync && deck(1 - i).playing) alignToLeader(i, 4);
+  play(i, true);
 }
 
 export function cueDown(i: number) {
@@ -170,32 +206,56 @@ export function cueUp(i: number) {
   seek(i, deck(i).cuePoint);
 }
 
-export function sync(i: number) {
-  if (takeShift(i)) {
-    setDeck(i, { sync: false });
-    return;
-  }
-  const me = deck(i);
-  const other = deck(1 - i);
-  const mine = trackOf(me);
-  const theirs = trackOf(other);
-  if (!mine?.bpm || !theirs?.bpm) return;
-  setDeck(i, { sync: true });
-  matchTempo(i);
-  if (me.playing && other.playing) {
-    seek(i, position(i) + phaseShift(position(i), mine.bpm, mine.offset, position(1 - i), theirs.bpm, theirs.offset));
-  }
+// ---------------------------------------------------------------- sync
+
+const gridOf = (d: DeckState): Grid | null => {
+  const t = trackOf(d);
+  return t?.bpm ? { bpm: t.bpm, offset: t.offset } : null;
+};
+const clockOf = (i: number) => {
+  const grid = gridOf(deck(i));
+  return grid ? { grid, position: position(i), rate: deckRate(deck(i)) } : null;
+};
+/** Whether the synced deck runs at the same, half or double time of the leader; fixed while synced. */
+const syncFactor = [1, 1];
+
+/** Moves a deck onto the other deck's beats (or bars, with beats = 4). */
+function alignToLeader(i: number, beats: number) {
+  const leader = clockOf(1 - i);
+  const follower = clockOf(i);
+  if (leader && follower) audio(i)?.send({ type: "seek-by", seconds: syncOffset(leader, follower, beats) });
+}
+
+/** Puts a deck on a playback rate, widening its tempo range when the slider can't reach it. */
+function showRate(i: number, rate: number) {
+  const range = rangeFor(rate, deck(i).range);
+  setDeck(i, { range, tempo: clamp((rate - 1 - deck(i).bend) / range, -1, 1) });
+  applyRate(i);
 }
 
 function matchTempo(i: number) {
-  const me = deck(i);
-  const mine = trackOf(me)?.bpm;
-  const theirs = trackOf(deck(1 - i))?.bpm;
-  if (!mine || !theirs) return;
-  const other = deck(1 - i);
-  const rate = (theirs * (1 + other.tempo * other.range)) / mine;
-  setDeck(i, { tempo: clamp((rate - 1) / me.range, -1, 1) });
-  applyRate(i);
+  const own = gridOf(deck(i));
+  const leader = gridOf(deck(1 - i));
+  if (!own || !leader) return;
+  showRate(i, (leader.bpm * deckRate(deck(1 - i)) * syncFactor[i]) / own.bpm + deck(i).bend);
+}
+
+export function sync(i: number) {
+  if (takeShift(i)) {
+    setDeck(i, { sync: false });
+    audio(i)?.setTrim(0);
+    return;
+  }
+  const own = gridOf(deck(i));
+  const leader = gridOf(deck(1 - i));
+  if (!own || !leader) return;
+  setDeck(1 - i, { sync: false });
+  audio(1 - i)?.setTrim(0);
+  syncFactor[i] = matchFactor(own.bpm, leader.bpm * deckRate(deck(1 - i)));
+  setDeck(i, { sync: true });
+  matchTempo(i);
+  if (deck(1 - i).playing) alignToLeader(i, deck(i).playing ? 1 : 4);
+  startPhaseLock();
 }
 
 function applyRate(i: number) {
@@ -203,13 +263,23 @@ function applyRate(i: number) {
   applyFx(i);
 }
 
+/** On a synced deck the slider sets the shared tempo: the leader moves, and the synced deck follows. */
 export function setTempo(i: number, tempo: number) {
-  setDeck(i, { tempo, sync: false });
+  const own = gridOf(deck(i));
+  const leader = gridOf(deck(1 - i));
+  if (deck(i).sync && own && leader) {
+    const bpm = own.bpm * (1 + tempo * deck(i).range);
+    showRate(1 - i, bpm / syncFactor[i] / leader.bpm);
+    matchTempo(i);
+    return;
+  }
+  setDeck(i, { tempo });
   applyRate(i);
   if (deck(1 - i).sync) matchTempo(1 - i);
 }
 
 export function bend(i: number, direction: -1 | 0 | 1) {
+  handsOn(i);
   setDeck(i, { bend: direction * 0.04 });
   applyRate(i);
 }
@@ -218,22 +288,153 @@ export function keyLock(i: number) {
   if (takeShift(i)) {
     const d = deck(i);
     const next = TEMPO_RANGES[(TEMPO_RANGES.indexOf(d.range as (typeof TEMPO_RANGES)[number]) + 1) % TEMPO_RANGES.length];
-    setDeck(i, { range: next });
-    applyRate(i);
+    // A synced deck keeps its rate; the range only changes the slider's scale around it.
+    if (d.sync) {
+      setDeck(i, { range: rangeFor(deckRate(d) - d.bend, next) });
+      showRate(i, deckRate(d));
+    } else {
+      setDeck(i, { range: next });
+      applyRate(i);
+    }
     return;
   }
   setDeck(i, { keyLock: !deck(i).keyLock });
   audio(i)?.setKeyLock(deck(i).keyLock);
 }
 
+// ---------------------------------------------------------------- phase lock
+
+const LOCK_INTERVAL = 40;
+/** Errors under this are jitter in the position estimate, not drift: leave them alone. */
+const DEADBAND = 0.003;
+/** Drift is trimmed out over this many seconds, with a rate change too small to hear. */
+const CORRECTION_SECONDS = 1.5;
+const MAX_TRIM = 0.005;
+/** An error past this, held for SNAP_HOLD_MS, is jumped (with a crossfade) instead of trimmed. */
+const SNAP = 0.012;
+const SNAP_HOLD_MS = 150;
+const SNAP_GAP_MS = 1000;
+const SMOOTHING = 0.25;
+/** Jog and pitch bend belong to the DJ: the lock lets go this long after a touch. */
+const HANDS_OFF_MS = 1200;
+
+let lockTimer = 0;
+const touchedAt = [0, 0];
+const lock = { smoothed: null as number | null, farSince: 0, lastSnap: 0 };
+
+function handsOn(i: number) {
+  touchedAt[i] = performance.now();
+  audio(i)?.setTrim(0);
+  lock.smoothed = null;
+}
+
+function releaseLock(i: number) {
+  audio(i)?.setTrim(0);
+  lock.smoothed = null;
+  lock.farSince = 0;
+}
+
+/**
+ * Keeps a synced deck on the beat. Tempo matching does most of the work; this removes real drift:
+ * tiny errors are ignored, small ones trimmed out, big ones (after a jump or grid edit) jumped.
+ */
+function lockPhase() {
+  const i = deck(0).sync ? 0 : deck(1).sync ? 1 : -1;
+  if (i < 0) {
+    window.clearInterval(lockTimer);
+    lockTimer = 0;
+    return;
+  }
+  const me = deck(i);
+  const other = deck(1 - i);
+  const now = performance.now();
+  if (!me.playing || !other.playing || me.loop?.active || other.loop?.active || now - Math.max(touchedAt[0], touchedAt[1]) < HANDS_OFF_MS) return releaseLock(i);
+  const leader = clockOf(1 - i);
+  const own = clockOf(i);
+  if (!leader || !own) return releaseLock(i);
+  // Only lock when the tempos really match, or every correction would fight the drift.
+  const leaderBpm = leader.grid.bpm * leader.rate * syncFactor[i];
+  if (Math.abs(own.grid.bpm * own.rate - leaderBpm) / leaderBpm > 0.002) return releaseLock(i);
+
+  const offset = syncOffset(leader, own);
+  if (Math.abs(offset) > SNAP) {
+    lock.farSince ||= now;
+    if (now - lock.farSince >= SNAP_HOLD_MS && now - lock.lastSnap >= SNAP_GAP_MS) {
+      releaseLock(i);
+      lock.lastSnap = now;
+      audio(i)?.send({ type: "seek-by", seconds: offset });
+    }
+    return;
+  }
+  lock.farSince = 0;
+  lock.smoothed = lock.smoothed === null ? offset : lock.smoothed + (offset - lock.smoothed) * SMOOTHING;
+  audio(i)?.setTrim(Math.abs(lock.smoothed) < DEADBAND ? 0 : clamp(lock.smoothed / CORRECTION_SECONDS, -MAX_TRIM, MAX_TRIM));
+}
+
+function startPhaseLock() {
+  if (!lockTimer) lockTimer = window.setInterval(lockPhase, LOCK_INTERVAL);
+}
+
+// ---------------------------------------------------------------- beat grid
+
+const FALLBACK_GRID: Grid = { bpm: 120, offset: 0 };
+
+function editGrid(i: number, make: (grid: Grid) => Grid | null) {
+  const track = trackOf(deck(i));
+  if (!track) return;
+  const made = make(gridOf(deck(i)) ?? FALLBACK_GRID);
+  if (!made || !(made.bpm >= 40 && made.bpm <= 250)) return;
+  const grid = normalizeGrid(made);
+  setState({ library: getState().library.map((t) => (t.id === track.id ? { ...t, bpm: grid.bpm, offset: grid.offset } : t)) });
+  // A new tempo can change whether the synced deck runs at the same, half or double time.
+  const synced = deck(i).sync ? i : deck(1 - i).sync ? 1 - i : -1;
+  if (synced >= 0) {
+    const own = gridOf(deck(synced));
+    const leader = gridOf(deck(1 - synced));
+    if (own && leader) syncFactor[synced] = matchFactor(own.bpm, leader.bpm * deckRate(deck(1 - synced)));
+    matchTempo(synced);
+  }
+  lock.smoothed = null;
+  applyFx(i);
+}
+
+export const nudgeGrid = (i: number, seconds: number) => editGrid(i, (g) => ({ ...g, offset: g.offset + seconds }));
+export const setDownbeat = (i: number) => editGrid(i, (g) => ({ ...g, offset: position(i) }));
+export const setGridBpm = (i: number, bpm: number) => editGrid(i, (g) => gridWithBpm(g, Math.round(bpm * 1000) / 1000, position(i)));
+/** Half or double time keeps every downbeat where it was. */
+export const scaleGrid = (i: number, factor: number) => editGrid(i, (g) => ({ bpm: g.bpm * factor, offset: g.offset }));
+export function resetGrid(i: number) {
+  const auto = trackOf(deck(i))?.autoGrid;
+  if (auto) editGrid(i, () => auto);
+}
+
+const TAP_GAP_MS = 2000;
+const taps: { at: number; position: number }[][] = [[], []];
+
+/** Tap along: while playing, taps set tempo and beat one; while paused they set the tempo only. */
+export function tapTempo(i: number) {
+  const d = deck(i);
+  if (!d.trackId) return;
+  const now = performance.now();
+  const list = taps[i];
+  if (list.length && now - list[list.length - 1].at > TAP_GAP_MS) list.length = 0;
+  list.push({ at: now, position: position(i) });
+  if (list.length > 16) list.shift();
+  if (list.length < 4) return;
+  if (d.playing) return editGrid(i, () => gridFromTaps(list.map((t) => t.position)));
+  const fromClock = gridFromTaps(list.map((t) => t.at / 1000));
+  if (fromClock) editGrid(i, (g) => gridWithBpm(g, fromClock.bpm / deckRate(d), position(i)));
+}
+
 export const toggleShiftLatch = (i: number) => setDeck(i, { shiftLatch: !deck(i).shiftLatch });
-export const toggleGrid = (i: number) => setDeck(i, { grid: !deck(i).grid });
+export const toggleGridEdit = (i: number) => setDeck(i, { gridEdit: !deck(i).gridEdit });
 
 // ---------------------------------------------------------------- jog
 
 const jogLast = [0, 0];
 
 export function jogStart(i: number) {
+  handsOn(i);
   jogLast[i] = performance.now();
   if (!isShift(i)) audio(i)?.send({ type: "scratch", active: true, rate: 0 });
 }
@@ -241,6 +442,7 @@ export function jogStart(i: number) {
 /** `turns` = platter revolutions since the last call. 33⅓ rpm is normal speed. */
 export function jogMove(i: number, turns: number) {
   const now = performance.now();
+  handsOn(i);
   const dt = Math.max(1, now - jogLast[i]) / 1000;
   jogLast[i] = now;
   if (isShift(i)) {
@@ -354,7 +556,7 @@ export function setFader(i: number, value: number) {
   audio(i)?.setFader(value);
   const d = deck(i);
   if (!d.faderStart || !d.trackId) return;
-  if (before === 0 && value > 0 && !d.playing) play(i, true);
+  if (before === 0 && value > 0 && !d.playing) startDeck(i);
   if (before > 0 && value === 0 && d.playing) {
     play(i, false);
     seek(i, d.cuePoint);

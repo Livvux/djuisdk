@@ -1,4 +1,4 @@
-export const TEMPO_RANGES = [0.06, 0.1, 0.16] as const;
+export const TEMPO_RANGES = [0.06, 0.1, 0.16, 0.5] as const;
 export const AUTO_LOOP_BEATS = [1, 2, 4, 8] as const;
 export const FX_TYPES = ["echo", "reverb", "flanger", "phaser"] as const;
 export type FxType = (typeof FX_TYPES)[number];
@@ -60,14 +60,66 @@ export function filterFreqs(v: number) {
 /** Grid position of `pos` in beats, given the first beat at `offset`. */
 export const beatIndex = (pos: number, bpm: number, offset: number) => ((pos - offset) * bpm) / 60;
 
-/** Seconds to add to the follower so its beat phase matches the leader's, the shortest way. */
-export function phaseShift(pos: number, bpm: number, offset: number, leaderPos: number, leaderBpm: number, leaderOffset: number) {
-  const mine = beatIndex(pos, bpm, offset);
-  const theirs = beatIndex(leaderPos, leaderBpm, leaderOffset);
-  let delta = (theirs - mine) % 1;
-  if (delta >= 0.5) delta -= 1;
+export type Grid = { bpm: number; offset: number };
+export type DeckClock = { grid: Grid; position: number; rate: number };
+
+/** Keeps the first downbeat between zero and one bar, so the same grid always looks the same. */
+export function normalizeGrid({ bpm, offset }: Grid): Grid {
+  const bar = (60 / bpm) * 4;
+  return { bpm, offset: ((offset % bar) + bar) % bar };
+}
+
+/** A new tempo that leaves the beat nearest `anchor`, and its place in the bar, where it was. */
+export function gridWithBpm(grid: Grid, bpm: number, anchor: number): Grid {
+  const beat = 60 / grid.bpm;
+  const beats = Math.round((anchor - grid.offset) / beat);
+  const inBar = ((beats % 4) + 4) % 4;
+  return normalizeGrid({ bpm, offset: grid.offset + beats * beat - inBar * (60 / bpm) });
+}
+
+/** Tempo and downbeat from tap times in seconds (a line fit, so uneven taps average out); the first tap is beat one. */
+export function gridFromTaps(taps: number[]): Grid | null {
+  if (taps.length < 4) return null;
+  const n = taps.length;
+  const meanIndex = (n - 1) / 2;
+  const meanTap = taps.reduce((sum, t) => sum + t, 0) / n;
+  let covariance = 0;
+  let variance = 0;
+  taps.forEach((t, k) => {
+    covariance += (k - meanIndex) * (t - meanTap);
+    variance += (k - meanIndex) ** 2;
+  });
+  const beat = covariance / variance;
+  if (!(beat > 60 / 220 && beat < 60 / 50)) return null;
+  return normalizeGrid({ bpm: Math.round((60 / beat) * 100) / 100, offset: meanTap - meanIndex * beat });
+}
+
+/** Same, half or double time: whichever needs the smallest tempo change to match `targetBpm`. */
+export function matchFactor(bpm: number, targetBpm: number) {
+  return [1, 0.5, 2].reduce((best, f) => (Math.abs(Math.log2((targetBpm * f) / bpm)) < Math.abs(Math.log2((targetBpm * best) / bpm)) ? f : best));
+}
+
+/**
+ * Seconds the follower's playhead must move to put its beats (or, with beats = 4, its bars) on the
+ * leader's. Works in playback time, so different tempos and half or double time line up too.
+ */
+export function syncOffset(leader: DeckClock, follower: DeckClock, beats = 1) {
+  const unit = Math.max(60 / (leader.grid.bpm * leader.rate), 60 / (follower.grid.bpm * follower.rate)) * beats;
+  const phase = (c: DeckClock) => {
+    const turns = (c.position - c.grid.offset) / c.rate / unit;
+    return turns - Math.floor(turns);
+  };
+  let delta = phase(leader) - phase(follower);
+  if (delta > 0.5) delta -= 1;
   if (delta < -0.5) delta += 1;
-  return (delta * 60) / bpm;
+  return delta * unit * follower.rate;
+}
+
+/** Smallest tempo range that fits a playback rate, so a synced slider stays on its scale. */
+export function rangeFor(rate: number, current: number) {
+  const needed = Math.abs(rate - 1);
+  if (needed <= current + 1e-9) return current;
+  return TEMPO_RANGES.find((r) => needed <= r + 1e-9) ?? TEMPO_RANGES[TEMPO_RANGES.length - 1];
 }
 
 /** Loop of `beats` beats starting at the grid beat at or before `pos`. */

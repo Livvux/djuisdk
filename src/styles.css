@@ -1736,3 +1736,47 @@ button.shift-label {
     inset 0 1px #ffffff1f,
     0 1px #00000073;
 }
+
+/* ---------------------------------------------------------------- beat grid editor */
+
+.grid-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.grid-tools button,
+.grid-tools input {
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid #0006;
+  border-radius: 5px;
+  color: var(--label-dim);
+  background: oklch(100% 0 0 / 0.05);
+  font: 620 9px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+}
+.grid-tools button {
+  cursor: pointer;
+}
+.grid-tools button:hover:not(:disabled) {
+  color: var(--deck);
+}
+.grid-tools button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.grid-tools input {
+  width: 64px;
+  color: var(--foreground);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.grid-tools input:focus-visible,
+.grid-tools button:focus-visible {
+  outline: 1px solid var(--deck);
+}
+.grid-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

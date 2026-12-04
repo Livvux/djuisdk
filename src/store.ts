@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { TEMPO_RANGES, type FxType } from "./audio/math";
+import { TEMPO_RANGES, type FxType, type Grid } from "./audio/math";
 
 export type PadMode = "hot-cue" | "auto-loop" | "manual-loop" | "sampler";
 export type Tab = "library" | "fx" | "audio";
@@ -11,6 +11,8 @@ export type Track = {
   duration: number;
   bpm: number | null;
   offset: number;
+  /** The analyzer's grid, for Reset after manual edits. */
+  autoGrid: Grid | null;
   peaks: Float32Array;
   buffer: AudioBuffer;
 };
@@ -35,7 +37,7 @@ export type DeckState = {
   padMode: PadMode;
   roll: boolean;
   shiftLatch: boolean;
-  grid: boolean;
+  gridEdit: boolean;
   eq: { high: number; mid: number; low: number };
   filter: number;
   fader: number;
@@ -80,7 +82,7 @@ export const initialDeck = (): DeckState => ({
   padMode: "hot-cue",
   roll: false,
   shiftLatch: false,
-  grid: true,
+  gridEdit: false,
   eq: { high: 0, mid: 0, low: 0 },
   filter: 0,
   fader: 0.8,

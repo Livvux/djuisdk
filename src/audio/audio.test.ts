@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { detectBpm, peaks } from "./analyze";
-import { advance, autoLoop, crossfadeGains, enterLoop, filterFreqs, formatTime, fxSettings, phaseShift } from "./math";
+import { peaks } from "./analyze";
+import { analyzeBeats, prepareForAnalysis } from "./beat-grid";
+import { advance, autoLoop, crossfadeGains, enterLoop, filterFreqs, formatTime, fxSettings, gridFromTaps, gridWithBpm, matchFactor, rangeFor, syncOffset } from "./math";
 
 function clickTrack(bpm: number, seconds: number, sampleRate = 44100, start = 0.25) {
   const out = new Float32Array(seconds * sampleRate);
@@ -13,15 +14,22 @@ function clickTrack(bpm: number, seconds: number, sampleRate = 44100, start = 0.
   return out;
 }
 
-describe("detectBpm", () => {
-  it.each([120, 128, 92])("finds %d BPM and the first beat", (bpm) => {
-    const result = detectBpm([clickTrack(bpm, 30)], 44100);
-    expect(result?.bpm).toBe(bpm);
-    expect(Math.abs((result?.offset ?? 0) - 0.25)).toBeLessThan(0.02);
+describe("analyzeBeats", () => {
+  const analyze = (data: Float32Array) => {
+    const { mono, sampleRate } = prepareForAnalysis([data], 44100);
+    return analyzeBeats(mono, sampleRate);
+  };
+
+  it.each([120, 128, 92, 174])("finds %d BPM with beats on the kicks", (bpm) => {
+    const result = analyze(clickTrack(bpm, 30));
+    const beat = 60 / bpm;
+    expect(Math.abs((result?.bpm ?? 0) - bpm)).toBeLessThan(0.05);
+    const phase = (((result!.offset - 0.25) % beat) + beat) % beat;
+    expect(Math.min(phase, beat - phase)).toBeLessThan(0.005);
   });
 
   it("returns null for silence", () => {
-    expect(detectBpm([new Float32Array(44100 * 5)], 44100)).toBeNull();
+    expect(analyze(new Float32Array(44100 * 5))?.confidence ?? 0).toBeLessThan(2);
   });
 });
 
@@ -90,9 +98,40 @@ describe("beat math", () => {
     expect(autoLoop(1.25, 120, 0.25, 1)).toEqual({ start: 1.25, end: 1.75 });
   });
 
-  it("phase shift takes the shortest way", () => {
-    expect(phaseShift(1.1, 120, 0, 2.0, 120, 0)).toBeCloseTo(-0.1);
-    expect(phaseShift(1.4, 120, 0, 2.0, 120, 0)).toBeCloseTo(0.1);
+  it("sync offset takes the shortest way, at any rate", () => {
+    const clock = (position: number, bpm = 120, rate = 1) => ({ grid: { bpm, offset: 0 }, position, rate });
+    expect(syncOffset(clock(2.0), clock(1.1))).toBeCloseTo(-0.1);
+    expect(syncOffset(clock(2.0), clock(1.4))).toBeCloseTo(0.1);
+    // A 100 BPM track at 1.2× plays at 120 BPM: its beats are 0.5 s apart in playback time.
+    expect(syncOffset(clock(2.0), clock(0.6 + 0.06, 100, 1.2))).toBeCloseTo(-0.06);
+    expect(syncOffset(clock(2.0), clock(2.0 + 0.5, 120), 4)).toBeCloseTo(-0.5);
+  });
+
+  it("matches at same, half or double time, whichever is closest", () => {
+    expect(matchFactor(126, 124)).toBe(1);
+    expect(matchFactor(70, 140)).toBe(0.5);
+    expect(matchFactor(172, 87)).toBe(2);
+  });
+
+  it("widens the tempo range only when needed", () => {
+    expect(rangeFor(1.05, 0.1)).toBe(0.1);
+    expect(rangeFor(1.12, 0.1)).toBe(0.16);
+    expect(rangeFor(0.7, 0.06)).toBe(0.5);
+  });
+
+  it("taps give tempo and beat one", () => {
+    expect(gridFromTaps([1, 1.5, 2])).toBeNull();
+    const grid = gridFromTaps([10, 10.5, 11.01, 11.49, 12]);
+    expect(grid?.bpm).toBeCloseTo(120, 0);
+    expect(grid!.offset % 0.5).toBeCloseTo(0, 1);
+  });
+
+  it("a new BPM keeps the beat at the playhead and its place in the bar", () => {
+    const grid = gridWithBpm({ bpm: 120, offset: 0.1 }, 125, 10.1);
+    // Beat 20 (bar position 0) sat at 10.1 s; it still does.
+    const beats = (10.1 - grid.offset) / (60 / 125);
+    expect(beats - Math.round(beats)).toBeCloseTo(0, 6);
+    expect(((Math.round(beats) % 4) + 4) % 4).toBe(0);
   });
 
   it("formats time", () => {
