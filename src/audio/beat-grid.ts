@@ -227,6 +227,7 @@ function downbeatIndex(low: Float32Array, fps: number, firstBeat: number, beat: 
 
 /** Average low-band (kick) strength at the beats of a grid, within an optional time range. */
 function kickStrength(low: Float32Array, fps: number, first: number, beat: number, from = 0, to = Infinity) {
+  if (!(beat > 0) || !Number.isFinite(first)) return 0
   let sum = 0
   let count = 0
   for (let n = Math.ceil((from - first) / beat); ; n++) {
@@ -397,6 +398,11 @@ function sectionsOf(times: number[]): Section[] {
       fit = next
       end++
     }
+    // A lone trailing beat has no slope of its own (NaN would hang the beat loops): it joins the last section.
+    if (end - start < 2 && sections.length) {
+      sections[sections.length - 1].end = end
+      break
+    }
     sections.push({ start, end, slope: fit.slope, intercept: fit.intercept })
     start = end
   }
@@ -445,6 +451,7 @@ function jumpAt(level: Float32Array, j: number) {
 
 /** Average sharpest attack within 10 ms of each beat of a grid, within an optional time range. */
 function attackStrength({ level, blockSeconds }: Levels, first: number, beat: number, from = 0, to = Infinity) {
+  if (!(beat > 0) || !Number.isFinite(first)) return 0
   const reach = Math.round(0.01 / blockSeconds)
   let sum = 0
   let count = 0

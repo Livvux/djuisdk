@@ -29,7 +29,9 @@ describe("analyzeBeats", () => {
   });
 
   it("gives no grid for audio without a beat", async () => {
-    const noise = new Float32Array(44100 * 20).map(() => Math.random() * 2 - 1);
+    // Seeded: this exact noise once ended in a one-beat section whose NaN slope hung the analyzer.
+    let x = (3 * 2654435761) % 4294967296;
+    const noise = new Float32Array(44100 * 20).map(() => (x = (x * 1664525 + 1013904223) % 4294967296) / 2147483648 - 1);
     expect(await detectGrid([noise], 44100)).toBeNull();
     expect(await detectGrid([new Float32Array(44100 * 5)], 44100)).toBeNull();
     expect((await detectGrid([clickTrack(120, 20)], 44100))?.bpm).toBeCloseTo(120, 1);
