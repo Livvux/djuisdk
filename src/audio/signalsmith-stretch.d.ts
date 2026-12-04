@@ -3,7 +3,7 @@ declare module "signalsmith-stretch" {
     start(when?: number): void;
     stop(when?: number): void;
     schedule(change: { output?: number; active?: boolean; semitones?: number; rate?: number }): void;
-    latency(): number;
+    latency(): Promise<number>;
   }
   export default function SignalsmithStretch(context: BaseAudioContext, options?: AudioWorkletNodeOptions): Promise<StretchNode>;
 }

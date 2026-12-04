@@ -117,6 +117,8 @@ export class DeckAudio {
     this.stretch = await SignalsmithStretch(this.context, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
     this.player.connect(this.stretch).connect(this.keyed);
     this.stretch.start();
+    const latency = Number(await this.stretch.latency());
+    this.stretchLatency = Number.isFinite(latency) && latency > 0 ? latency : 0;
     this.applyPitch();
   }
 
@@ -128,10 +130,14 @@ export class DeckAudio {
     this.player.port.postMessage(message);
   }
 
-  /** Playhead in seconds, extrapolated from the last worklet report. */
+  private stretchLatency = 0;
+
+  /** Audible playhead in seconds, extrapolated from the last worklet report; key lock delays what you hear. */
   position(rate: number) {
     const { position, playing } = this.report;
-    return playing ? position + (this.context.currentTime - this.reportedAt) * (rate + this.trim) : position;
+    if (!playing) return position;
+    const delay = this.keyLock && this.stretch ? this.stretchLatency : 0;
+    return position + ((this.context.currentTime - this.reportedAt) - delay) * (rate + this.trim);
   }
 
   private trim = 0;
@@ -157,7 +163,7 @@ export class DeckAudio {
     const keyed = this.keyLock && this.stretch !== null;
     ramp(this.dry.gain, keyed ? 0 : 1, this.context);
     ramp(this.keyed.gain, keyed ? 1 : 0, this.context);
-    // shortcut: key lock pitch-shifts the live player output, so it lags the dry signal by the stretch latency (~0.1 s); fine for a mix, not for beat-exact cueing.
+    // Key lock output lags the dry signal by the stretch latency; position() subtracts it, so playhead and sync follow what you hear.
     this.stretch?.schedule({ semitones: -12 * Math.log2(Math.max(0.05, Math.abs(this.rate))) });
   }
 
