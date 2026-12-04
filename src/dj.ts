@@ -240,17 +240,17 @@ function matchTempo(i: number) {
   showRate(i, (leader.bpm * deckRate(deck(1 - i)) * syncFactor[i]) / own.bpm + deck(i).bend);
 }
 
+export function unsync(i: number) {
+  setDeck(i, { sync: false });
+  audio(i)?.setTrim(0);
+}
+
 export function sync(i: number) {
-  if (takeShift(i)) {
-    setDeck(i, { sync: false });
-    audio(i)?.setTrim(0);
-    return;
-  }
+  if (takeShift(i)) return unsync(i);
   const own = gridOf(deck(i));
   const leader = gridOf(deck(1 - i));
   if (!own || !leader) return;
-  setDeck(1 - i, { sync: false });
-  audio(1 - i)?.setTrim(0);
+  unsync(1 - i);
   syncFactor[i] = matchFactor(own.bpm, leader.bpm * deckRate(deck(1 - i)));
   setDeck(i, { sync: true });
   matchTempo(i);
