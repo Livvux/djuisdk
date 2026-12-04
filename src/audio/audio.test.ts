@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { peaks } from "./analyze";
+import { detectGrid, peaks } from "./analyze";
 import { analyzeBeats, prepareForAnalysis } from "./beat-grid";
 import { advance, autoLoop, crossfadeGains, enterLoop, filterFreqs, formatTime, fxSettings, gridFromTaps, gridWithBpm, matchFactor, rangeFor, syncOffset } from "./math";
 
@@ -28,8 +28,11 @@ describe("analyzeBeats", () => {
     expect(Math.min(phase, beat - phase)).toBeLessThan(0.005);
   });
 
-  it("returns null for silence", () => {
-    expect(analyze(new Float32Array(44100 * 5))?.confidence ?? 0).toBeLessThan(2);
+  it("gives no grid for audio without a beat", async () => {
+    const noise = new Float32Array(44100 * 20).map(() => Math.random() * 2 - 1);
+    expect(await detectGrid([noise], 44100)).toBeNull();
+    expect(await detectGrid([new Float32Array(44100 * 5)], 44100)).toBeNull();
+    expect((await detectGrid([clickTrack(120, 20)], 44100))?.bpm).toBeCloseTo(120, 1);
   });
 });
 

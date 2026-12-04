@@ -49,9 +49,15 @@ function analyzeOffThread(mono: Float32Array, sampleRate: number) {
   });
 }
 
-/** Tempo and first downbeat, worked out in a background thread; null for silence or very short files. */
+/**
+ * Below this the "beat" is a guess: noise, pads and field recordings score up to about 3,
+ * music with a beat 6 and more (measured 2026-12-04). Without a grid, sync stays off.
+ */
+const MIN_CONFIDENCE = 3.5;
+
+/** Tempo and first downbeat, worked out in a background thread; null when the audio has no clear beat. */
 export async function detectGrid(channels: Float32Array[], sampleRate: number) {
   const prepared = prepareForAnalysis(channels, sampleRate);
   const result = await analyzeOffThread(prepared.mono, prepared.sampleRate);
-  return result ? { bpm: result.bpm, offset: result.offset } : null;
+  return result && result.confidence >= MIN_CONFIDENCE ? { bpm: result.bpm, offset: result.offset } : null;
 }
